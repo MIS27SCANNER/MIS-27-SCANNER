@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIS 2K27 Entry Scanner</title>
+<script src="https://unpkg.com/html5-qrcode"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090d20;color:#fff;font-family:Arial,sans-serif;padding:22px 16px}
+.wrap{max-width:480px;margin:auto}
+header{text-align:center;padding:20px 0}
+.logo{font-size:30px;font-weight:900;letter-spacing:2px;color:#c5a4ff}
+.sub{color:#aaa;font-size:12px;letter-spacing:3px;margin-top:7px}
+.card{background:#151a35;border:1px solid #34345e;border-radius:17px;padding:19px;margin-bottom:17px}
+h2{font-size:17px;margin:0 0 15px}
+button{width:100%;padding:15px;border:0;border-radius:10px;background:#8755dc;color:white;font-weight:bold;font-size:15px;margin-top:10px}
+button.secondary{background:#292e50;border:1px solid #55547e}
+input{width:100%;padding:15px;background:#090e25;color:white;border:1px solid #55547e;border-radius:10px;font-size:16px}
+#reader{width:100%;overflow:hidden;border-radius:12px}
+#reader video{border-radius:10px}
+#result{display:none;margin-top:15px;padding:16px;border-radius:12px;background:#202747}
+#result h2{font-size:20px}
+.good{border:1px solid #27bd83}
+.bad{border:1px solid #e45d78}
+.detail{font-size:14px;line-height:1.8;color:#ddd;overflow-wrap:anywhere}
+.small{font-size:12px;color:#aaa;text-align:center;margin-top:15px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+<div class="logo">MIS 2K27</div>
+<div class="sub">ENTRY SCANNER</div>
+</header>
+
+<div class="card">
+<h2>QR Camera Scanner</h2>
+<div id="reader"></div>
+<button onclick="startCamera()">START CAMERA</button>
+<button class="secondary" onclick="stopCamera()">STOP CAMERA</button>
+</div>
+
+<div class="card">
+<h2>Manual Pass Verification</h2>
+<input id="passId" placeholder="Enter or paste Pass ID">
+<button onclick="manualScan()">VERIFY PASS</button>
+</div>
+
+<div id="result"></div>
+<div class="small">MIS 2K27 • OFFICIAL ENTRY SYSTEM</div>
+</div>
+
+<script>
+const API_URL = "https://script.google.com/macros/s/AKfycbzRd_3pE6CboqMfECT0hn8TfGLae_GBAItNrLLA8yVvHxhLG0zpm4cQvdIiaB27n8nb/exec";
+
+let scanner = null;
+let busy = false;
+
+function showResult(r) {
+ const box = document.getElementById("result");
+ box.style.display = "block";
+ box.className = "card " + (r.status === "SUCCESS" ? "good" : "bad");
+
+ let title = r.status === "SUCCESS" ? "CHECK-IN SUCCESSFUL" :
+             r.status === "USED" ? "ALREADY USED" :
+             r.status === "NOT_APPROVED" ? "NOT APPROVED" :
+             "INVALID PASS";
+
+ box.innerHTML = `<h2>${title}</h2>
+ <div class="detail">
+ <b>Name:</b> ${safe(r.name)}<br>
+ <b>Phone:</b> ${safe(r.phone)}<br>
+ <b>Category:</b> ${safe(r.category)}<br>
+ <b>Booking ID:</b> ${safe(r.bookingId)}<br>
+ <b>Attendee number:</b> ${safe(r.attendeeNumber)}<br>
+ <b>Pass ID:</b> ${safe(r.passId)}<br>
+ <b>Time:</b> ${safe(r.time)}<br>
+ <br>${safe(r.message)}
+ </div>`;
+}
+
+function safe(v) {
+ const d = document.createElement("div");
+ d.textContent = v == null ? "" : String(v);
+ return d.innerHTML || "—";
+}
+
+function requestPass(id) {
+ return new Promise((resolve,reject) => {
+  const callback = "misCallback" + Date.now() + Math.floor(Math.random()*10000);
+  const script = document.createElement("script");
+  const timer = setTimeout(() => {
+   cleanup();
+   reject(new Error("Scanner connection timed out. Please try again."));
+  },20000);
+
+  function cleanup() {
+   clearTimeout(timer);
+   delete window[callback];
+   script.remove();
+  }
+
+  window[callback] = result => {
+   cleanup();
+   resolve(result);
+  };
+
+  script.onerror = () => {
+   cleanup();
+   reject(new Error("Could not connect to the scanner. Check your internet connection."));
+  };
+
+  script.src = API_URL + "?action=scan&passId=" +
+   encodeURIComponent(id) + "&callback=" + callback;
+
+  document.body.appendChild(script);
+ });
+}
+
+async function verify(id) {
+ if (busy) return;
+ id = String(id || "").trim();
+ if (!id) {
+  alert("Please enter a Pass ID.");
+  return;
+ }
+ busy = true;
+ try {
+  const result = await requestPass(id);
+  showResult(result);
+ } catch(e) {
+  showResult({status:"ERROR",message:e.message});
+ } finally {
+  busy = false;
+ }
+}
+
+function manualScan() {
+ verify(document.getElementById("passId").value);
+}
+
+async function startCamera() {
+ if (!window.isSecureContext || !navigator.mediaDevices) {
+  alert("Camera requires a secure HTTPS page and browser camera permission.");
+  return;
+ }
+ try {
+  if (!scanner) scanner = new Html5Qrcode("reader");
+  const cameras = await Html5Qrcode.getCameras();
+  if (!cameras.length) {
+   alert("No camera found on this device.");
+   return;
+  }
+  const camera = cameras.find(c => /back|rear|environment/i.test(c.label)) || cameras[0];
+  await scanner.start(
+   camera.id,
+   {fps:10,qrbox:{width:240,height:240}},
+   decodedText => {
+    if (busy) return;
+    scanner.pause(true);
+    verify(decodedText).finally(() => {
+     setTimeout(() => {
+      if (scanner) scanner.resume();
+     },1800);
+    });
+   },
+   () => {}
+  );
+ } catch(e) {
+  alert("Camera could not start: " + e);
+ }
+}
+
+async function stopCamera() {
+ if (scanner && scanner.isScanning) {
+  try { await scanner.stop(); }
+  catch(e) { console.log(e); }
+ }
+}
+</script>
+</body>
+</html>
